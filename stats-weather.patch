@@ -1,0 +1,76 @@
+diff --git a/launcher/app/src/main/AndroidManifest.xml b/launcher/app/src/main/AndroidManifest.xml
+index 0e7f1e2..dbb857d 100644
+--- a/launcher/app/src/main/AndroidManifest.xml
++++ b/launcher/app/src/main/AndroidManifest.xml
+@@ -7,6 +7,7 @@
+     <uses-feature android:name="android.hardware.wifi" android:required="false" />
+     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+ 
++    <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+     <!-- Needed since Android 10 to read the Wi-Fi network name for the network pill. Never requested at
+diff --git a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+index 6737016..8460290 100644
+--- a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
++++ b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+@@ -2394,9 +2394,59 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+         if (mem != null) appendStat(line, getString(R.string.stats_memory, mem[0], mem[1]));
+         String free = formatGb(getResources(), Environment.getDataDirectory().getFreeSpace());
+         if (!free.isEmpty()) appendStat(line, getString(R.string.stats_storage, free));
++        String net = netSpeed();
++        if (!net.isEmpty()) appendStat(line, net);
++        String wx = weatherLine();
++        if (!wx.isEmpty()) appendStat(line, wx);
+         return StatsText.forLocale(line.toString(), getResources().getConfiguration().getLocales().get(0));
+     }
+ 
++
++    // ---- network speed + weather (added for Bappaditya, 2026-12-27) ----
++    private long netRxPrev = -1, netTxPrev = -1, netTimePrev = 0;
++    private String netSpeed() {
++        long rx = android.net.TrafficStats.getTotalRxBytes();
++        long tx = android.net.TrafficStats.getTotalTxBytes();
++        long now = System.currentTimeMillis();
++        String out = "";
++        if (netRxPrev >= 0 && now > netTimePrev) {
++            double sec = (now - netTimePrev) / 1000.0;
++            double down = Math.max(0, rx - netRxPrev) / sec;
++            double up = Math.max(0, tx - netTxPrev) / sec;
++            out = "\u2193 " + fmtSpeed(down) + "  \u2191 " + fmtSpeed(up);
++        }
++        netRxPrev = rx; netTxPrev = tx; netTimePrev = now;
++        return out;
++    }
++    private static String fmtSpeed(double bps) {
++        if (bps >= 1048576) return String.format(java.util.Locale.US, "%.1f MB/s", bps / 1048576);
++        if (bps >= 1024) return String.format(java.util.Locale.US, "%.0f KB/s", bps / 1024);
++        return String.format(java.util.Locale.US, "%.0f B/s", bps);
++    }
++    private volatile String wxCache = "";
++    private volatile long wxAt = 0;
++    private String weatherLine() {
++        long now = System.currentTimeMillis();
++        if (now - wxAt < 30 * 60 * 1000) return wxCache;
++        wxAt = now;
++        try {
++            java.net.URL u = new java.net.URL("https://api.open-meteo.com/v1/forecast?latitude=22.44&longitude=88.30&current=temperature_2m,relative_humidity_2m,weather_code");
++            java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
++            c.setConnectTimeout(5000); c.setReadTimeout(5000);
++            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream()));
++            StringBuilder sb = new StringBuilder(); String l;
++            while ((l = r.readLine()) != null) sb.append(l);
++            r.close();
++            org.json.JSONObject cur = new org.json.JSONObject(sb.toString()).getJSONObject("current");
++            double temp = cur.getDouble("temperature_2m");
++            int hum = cur.optInt("relative_humidity_2m", -1);
++            int code = cur.optInt("weather_code", -1);
++            String cond = code == 0 ? "Clear" : code <= 3 ? "Cloudy" : code <= 48 ? "Fog" : code <= 67 ? "Rain" : code <= 82 ? "Showers" : code >= 95 ? "Thunderstorm" : "";
++            wxCache = "Joka " + Math.round(temp) + "\u00B0C" + (cond.isEmpty() ? "" : " " + cond) + (hum >= 0 ? " " + hum + "%" : "");
++        } catch (Exception e) { /* keep last cache */ }
++        return wxCache;
++    }
++
+     // -1: need another sample. -2: this source cannot be read (Android 9 hides /proc/stat from apps).
+     private static final int CPU_UNREADABLE = -2;
+     private long cpuTotalPrev = -1, cpuIdlePrev = -1;
